@@ -2,6 +2,8 @@
 
 模型通过三段 schema 返回 JSON。
 
+另外支持一个实验性的 HTML pass，不替代主 schema。
+
 ## Relationship Pass
 
 - `summary`
@@ -116,3 +118,20 @@
 - 方向表示上游到下游
 - `join` 边的 `label` 应尽量写出关键 join 条件
 - 不返回绝对坐标，前端根据 `layout_hints` 做确定性排布
+
+## HTML Experiment Pass
+
+这个 pass 只在前端选择 `LLM HTML · Exp` 时触发。
+
+返回：
+
+- 一个原始 `HTML fragment`
+
+约束：
+
+- 只返回 HTML，不返回 markdown 包裹
+- 允许 `<style>`
+- 不允许 `<script>`、远程资源、`iframe`、`canvas`、`svg`
+- 每个 block 根节点必须带 `data-block-id`
+- 前端把 fragment 放进 sandbox iframe
+- 如果返回为空或不可用，前端回退结构化渲染

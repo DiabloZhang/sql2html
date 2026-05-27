@@ -422,11 +422,17 @@ body.is-resizing .pane-divider::after {
   width: 100%;
   height: calc(100vh - 110px);
   min-height: 640px;
+  cursor: grab;
+  touch-action: none;
   background:
     linear-gradient(rgba(73, 215, 255, 0.07) 1px, transparent 1px),
     linear-gradient(90deg, rgba(73, 215, 255, 0.07) 1px, transparent 1px),
     linear-gradient(180deg, rgba(7, 12, 24, 0.94), rgba(9, 16, 29, 0.98));
   background-size: 32px 32px, 32px 32px, auto;
+}
+
+.graph-viewport.is-dragging {
+  cursor: grabbing;
 }
 
 .graph-surface {
@@ -442,6 +448,22 @@ body.is-resizing .pane-divider::after {
 .graph-stage {
   position: relative;
   transform-origin: top left;
+}
+
+.graph-stage.is-hidden {
+  display: none;
+}
+
+.graph-html-frame {
+  width: 100%;
+  min-height: 100%;
+  height: calc(100vh - 110px);
+  border: 0;
+  background: transparent;
+}
+
+.graph-html-frame.is-hidden {
+  display: none;
 }
 
 .loading-overlay {
@@ -624,26 +646,87 @@ body.is-resizing .pane-divider::after {
 .pixel-capybara {
   position: absolute;
   left: 50%;
-  bottom: 72px;
-  width: 240px;
-  height: 204px;
+  bottom: 54px;
+  width: 132px;
+  height: 76px;
   transform: translateX(-50%);
   z-index: 2;
   animation: capy-type-bob 0.44s steps(2) infinite;
+  image-rendering: pixelated;
+  background: linear-gradient(180deg, #b98d67, #8a6244);
+  border: 4px solid #5e412f;
+  box-shadow:
+    14px 0 0 -8px #5e412f,
+    22px -10px 0 -10px #5e412f,
+    -18px 0 0 -10px #5e412f;
 }
 
-.capybara-image {
+.capy-ear,
+.capy-eye,
+.capy-nose,
+.capy-arm {
+  position: absolute;
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-  filter:
-    blur(0.6px)
-    saturate(0.94)
-    contrast(1.04)
-    drop-shadow(0 12px 18px rgba(0, 0, 0, 0.28));
-  transform: scale(1.04);
+}
+
+.capy-ear {
+  top: -16px;
+  width: 18px;
+  height: 18px;
+  background: #7a553d;
+  border: 4px solid #5e412f;
+}
+
+.capy-ear.left {
+  left: 14px;
+}
+
+.capy-ear.right {
+  right: 14px;
+}
+
+.capy-eye {
+  top: 24px;
+  width: 8px;
+  height: 8px;
+  background: #102235;
+  animation: pixel-blink 2.4s steps(1) infinite;
+}
+
+.capy-eye.left {
+  left: 30px;
+}
+
+.capy-eye.right {
+  right: 30px;
+}
+
+.capy-nose {
+  left: 50%;
+  top: 34px;
+  width: 12px;
+  height: 8px;
+  transform: translateX(-50%);
+  background: #5e412f;
+}
+
+.capy-arm {
+  bottom: -8px;
+  width: 20px;
+  height: 18px;
+  background: #9a714f;
+  border: 4px solid #5e412f;
+  transform-origin: top center;
+}
+
+.capy-arm.left {
+  left: 18px;
+  animation: capy-type-left 0.36s steps(2) infinite;
+}
+
+.capy-arm.right {
+  right: 18px;
+  animation: capy-type-right 0.36s steps(2) infinite;
 }
 
 .loading-message {
@@ -661,14 +744,14 @@ body.is-resizing .pane-divider::after {
 
 .graph-edge {
   fill: none;
-  stroke: rgba(73, 215, 255, 0.26);
-  stroke-width: 2;
+  stroke: rgba(73, 215, 255, 0.22);
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .graph-edge.kind-join {
-  stroke: rgba(255, 79, 216, 0.34);
+  stroke: rgba(255, 79, 216, 0.28);
 }
 
 .graph-edge.kind-union {
@@ -681,9 +764,9 @@ body.is-resizing .pane-divider::after {
 }
 
 .graph-edge.is-active {
-  stroke-width: 3.2;
+  stroke-width: 2.6;
   stroke: var(--cyan);
-  filter: drop-shadow(0 0 8px rgba(73, 215, 255, 0.44));
+  filter: drop-shadow(0 0 5px rgba(73, 215, 255, 0.28));
 }
 
 .graph-edge-label {
@@ -1220,9 +1303,9 @@ body.is-resizing .pane-divider::after {
   }
 
   .pixel-capybara {
-    width: 192px;
-    height: 164px;
-    bottom: 76px;
+    width: 132px;
+    height: 76px;
+    bottom: 54px;
   }
 
   .pixel-keyboard {

@@ -8,6 +8,7 @@ const Range = ace.require("ace/range").Range;
 const NODE_WIDTH = 344;
 const NODE_HEIGHT = 258;
 const NODE_HEADER_OFFSET_Y = 126;
+const EDGE_END_GAP = 14;
 const COLUMN_WIDTH = 428;
 const ROW_HEIGHT = 292;
 const VIEWPORT_PADDING_X = 48;
@@ -28,6 +29,7 @@ const elements = {
   developerRequestBody: document.querySelector("#developerRequestBody"),
   developerResponseBody: document.querySelector("#developerResponseBody"),
   graphEdges: document.querySelector("#graphEdges"),
+  graphHtmlFrame: document.querySelector("#graphHtmlFrame"),
   graphNodes: document.querySelector("#graphNodes"),
   loadingMessage: document.querySelector("#loadingMessage"),
   loadingOverlay: document.querySelector("#loadingOverlay"),
@@ -38,6 +40,7 @@ const elements = {
   graphViewport: document.querySelector("#graphViewport"),
   modeSelect: document.querySelector("#modeSelect"),
   paneDivider: document.querySelector("#paneDivider"),
+  renderModeSelect: document.querySelector("#renderModeSelect"),
   sampleBtn: document.querySelector("#sampleBtn"),
   sqlEditor: document.querySelector("#sqlEditor"),
   statusMessage: document.querySelector("#statusMessage"),
@@ -51,9 +54,14 @@ const state = {
   analysis: null,
   developerTrace: null,
   developerTraceIndex: 0,
+  draggingCanvas: false,
   draggingDivider: false,
   editor: null,
   fitZoomPending: true,
+  panStartScrollLeft: 0,
+  panStartScrollTop: 0,
+  panStartX: 0,
+  panStartY: 0,
   selectedBlockId: null,
   service: null,
   loadingTicker: null,
@@ -101,6 +109,7 @@ function bindEvents() {
   elements.developerCloseBtn.addEventListener("click", closeDeveloperPanel);
   bindDividerResize();
   bindZoomControls();
+  bindCanvasPan();
 
   state.editor.commands.addCommand({
     name: "generateMap",
@@ -146,6 +155,7 @@ async function runAnalysis() {
   elements.analyzeBtn.disabled = true;
   state.loadingTraceLines = buildLoadingTraceLines({
     mode: elements.modeSelect.value,
+    renderMode: elements.renderModeSelect.value,
     model: state.service?.model || "unknown",
     sql,
   });
@@ -161,6 +171,7 @@ async function runAnalysis() {
       body: JSON.stringify({
         sql,
         mode: elements.modeSelect.value,
+        renderMode: elements.renderModeSelect.value,
       }),
     });
     const payload = await response.json().catch(() => ({}));
@@ -178,12 +189,13 @@ async function runAnalysis() {
     renderGraph();
 
     const runtimeLabel = payload.runtime.modeUsed.toUpperCase();
+    const renderLabel = payload.runtime.renderModeUsed === "llm-html" ? "LLM HTML" : "STRUCTURED";
     const relationCount = payload.analysis.relations?.length ?? 0;
     const warnings = payload.analysis.warnings.length
       ? ` 提示：${payload.analysis.warnings.join(" | ")}`
       : "";
     setStatus(
-      `${runtimeLabel} · ${payload.analysis.blocks.length} 个块 · ${relationCount} 条关系 · ${payload.analysis.graph.edges.length} 条边。${warnings}`,
+      `${runtimeLabel} · ${renderLabel} · ${payload.analysis.blocks.length} 个块 · ${relationCount} 条关系 · ${payload.analysis.graph.edges.length} 条边。${warnings}`,
       payload.analysis.warnings.length ? "warning" : "success",
     );
   } catch (error) {
@@ -199,10 +211,20 @@ function renderCanvasMeta() {
   const { analysis, runtime } = state.analysis;
   elements.canvasTitle.textContent = analysis.title || "CTE Flowboard";
   const warningText = analysis.warnings.length ? ` · 提示：${analysis.warnings.join(" | ")}` : "";
-  elements.canvasSummary.textContent = `${runtime.modeUsed.toUpperCase()} · ${analysis.summary}${warningText}`;
+  const renderText = runtime.renderModeUsed === "llm-html" ? "LLM HTML" : "STRUCTURED";
+  elements.canvasSummary.textContent = `${runtime.modeUsed.toUpperCase()} · ${renderText} · ${analysis.summary}${warningText}`;
 }
 
 function renderGraph() {
+  if (shouldRenderHtmlExperiment()) {
+    renderHtmlExperiment();
+    return;
+  }
+
+  elements.graphHtmlFrame.classList.add("is-hidden");
+  elements.graphHtmlFrame.srcdoc = "";
+  elements.graphStage.classList.remove("is-hidden");
+
   const graph = state.analysis.analysis.graph;
   const relations = state.analysis.analysis.relations ?? [];
   const layout = createGraphLayout(graph, relations);
@@ -314,6 +336,9 @@ function focusEditorRange(blockId) {
 }
 
 function renderEmptyState() {
+  elements.graphHtmlFrame.classList.add("is-hidden");
+  elements.graphHtmlFrame.srcdoc = "";
+  elements.graphStage.classList.remove("is-hidden");
   elements.graphNodes.innerHTML = `<div class="empty-graph">点击 Generate Map 后，这里会展示 SQL 结构图。</div>`;
   elements.graphEdges.innerHTML = "";
   elements.graphStage.style.width = "";
@@ -429,6 +454,70 @@ function renderLoadingTrace(step) {
     .concat(lines)
     .map((line) => `<span class="loading-trace-line">${escapeHtml(line)}</span>`)
     .join("");
+}
+
+function shouldRenderHtmlExperiment() {
+  return Boolean(state.analysis?.runtime?.renderModeUsed === "llm-html" && state.analysis?.analysis?.html_experiment?.html_fragment);
+}
+
+function renderHtmlExperiment() {
+  const htmlFragment = String(state.analysis?.analysis?.html_experiment?.html_fragment || "").trim();
+  if (!htmlFragment) {
+    elements.graphHtmlFrame.classList.add("is-hidden");
+    elements.graphStage.classList.remove("is-hidden");
+    return;
+  }
+
+  elements.graphNodes.innerHTML = "";
+  elements.graphEdges.innerHTML = "";
+  elements.graphStage.style.width = "";
+  elements.graphStage.style.height = "";
+  elements.graphSurface.style.width = "";
+  elements.graphSurface.style.height = "";
+  elements.graphStage.classList.add("is-hidden");
+  elements.graphHtmlFrame.classList.remove("is-hidden");
+  elements.graphHtmlFrame.srcdoc = buildHtmlExperimentDocument({
+    title: state.analysis?.analysis?.title || "SQL2HIVE HTML Experiment",
+    fragment: htmlFragment,
+  });
+  elements.zoomValue.textContent = "HTML";
+  elements.graphViewport.scrollLeft = 0;
+  elements.graphViewport.scrollTop = 0;
+}
+
+function buildHtmlExperimentDocument({ title, fragment }) {
+  return `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(title)}</title>
+    <style>
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background:
+          radial-gradient(circle at top left, rgba(73, 215, 255, 0.1), transparent 30%),
+          linear-gradient(180deg, #060912, #090f19 52%, #050810);
+        color: #dcf7ff;
+        font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+      }
+      body {
+        padding: 18px;
+        overflow: auto;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      a {
+        color: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    ${fragment}
+  </body>
+</html>`;
 }
 
 function createGraphLayout(graph, relations) {
@@ -564,30 +653,30 @@ function computeIncomingPlacements(edges, nodesById) {
 function buildEdgeRoute({ edge, fromNode, toNode, laneIndex, incomingPlacement, relation }) {
   const startX = fromNode.x + NODE_WIDTH;
   const startY = fromNode.y + NODE_HEADER_OFFSET_Y;
-  const endX = toNode.x;
+  const endX = toNode.x - EDGE_END_GAP;
   const endBaseY = toNode.y + NODE_HEADER_OFFSET_Y;
   const endYOffset = incomingPlacement.total > 1
-    ? (incomingPlacement.index - (incomingPlacement.total - 1) / 2) * 30
+    ? (incomingPlacement.index - (incomingPlacement.total - 1) / 2) * 26
     : 0;
   const endY = endBaseY + endYOffset;
-  const laneOffset = laneIndex * 18;
-  const labelYOffset = laneIndex % 2 === 0 ? -12 : 18;
+  const laneOffset = laneIndex * 12;
+  const labelYOffset = laneIndex % 2 === 0 ? -10 : 16;
   const labelText = pickEdgeLabel(edge.label, endX - startX);
   const spanWidth = endX - startX;
   const isLongSpan = spanWidth > COLUMN_WIDTH + 40;
 
   if (endX > startX + 48) {
-    const curve = Math.min(112, Math.max(52, spanWidth / 2)) + laneOffset;
+    const curve = Math.min(84, Math.max(34, spanWidth * 0.28)) + laneOffset;
     const labelX = (startX + endX) / 2;
 
     if (isLongSpan || incomingPlacement.total > 1) {
-      const liftY = Math.min(startY, endY) - (72 + laneOffset + Math.max(0, incomingPlacement.total - 1) * 10);
-      const midX = (startX + endX) / 2;
+      const liftY = Math.min(startY, endY) - (32 + laneOffset + Math.max(0, incomingPlacement.total - 1) * 8);
+      const approachX = endX - Math.max(34, Math.min(58, spanWidth * 0.12));
       return {
         path: [
           `M ${startX} ${startY}`,
-          `C ${startX + curve * 0.45} ${startY}, ${midX - curve * 0.3} ${liftY}, ${midX} ${liftY}`,
-          `S ${endX - curve * 0.45} ${endY}, ${endX} ${endY}`,
+          `C ${startX + curve} ${startY}, ${startX + curve} ${liftY}, ${approachX} ${liftY}`,
+          `S ${endX - 12} ${endY}, ${endX} ${endY}`,
         ].join(" "),
         label: labelText,
         labelX,
@@ -645,15 +734,15 @@ function appendEdgeMarkers(svg) {
 function createEdgeMarker(kind, fill) {
   const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
   marker.setAttribute("id", `edge-arrow-${kind}`);
-  marker.setAttribute("markerWidth", "10");
-  marker.setAttribute("markerHeight", "10");
-  marker.setAttribute("refX", "8");
-  marker.setAttribute("refY", "3");
+  marker.setAttribute("markerWidth", "7");
+  marker.setAttribute("markerHeight", "7");
+  marker.setAttribute("refX", "5.8");
+  marker.setAttribute("refY", "2.5");
   marker.setAttribute("orient", "auto");
   marker.setAttribute("markerUnits", "strokeWidth");
 
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M 0 0 L 8 3 L 0 6 z");
+  path.setAttribute("d", "M 0 0 L 6 2.5 L 0 5 z");
   path.setAttribute("fill", fill);
   marker.appendChild(path);
   return marker;
@@ -767,12 +856,22 @@ function bindZoomControls() {
 }
 
 function setZoom(nextZoom) {
+  if (shouldRenderHtmlExperiment()) {
+    elements.zoomValue.textContent = "HTML";
+    return;
+  }
   state.fitZoomPending = false;
   state.zoom = clamp(Math.round(nextZoom * 100) / 100, 0.5, 1.8);
   applyGraphZoom();
 }
 
 function applyGraphZoom() {
+  if (shouldRenderHtmlExperiment()) {
+    elements.zoomValue.textContent = "HTML";
+    elements.graphSurface.style.width = "";
+    elements.graphSurface.style.height = "";
+    return;
+  }
   elements.zoomValue.textContent = `${Math.round(state.zoom * 100)}%`;
   elements.graphStage.style.transform = `scale(${state.zoom})`;
 
@@ -786,8 +885,16 @@ function applyGraphZoom() {
 
 function fitGraphToViewport(layout = null) {
   state.fitZoomPending = false;
+  if (shouldRenderHtmlExperiment()) {
+    state.zoom = 1;
+    applyGraphZoom();
+    elements.graphViewport.scrollLeft = 0;
+    elements.graphViewport.scrollTop = 0;
+    return;
+  }
   state.zoom = calculateFitZoom(layout);
   applyGraphZoom();
+  centerGraphInViewport(layout);
 }
 
 function calculateFitZoom(layout = null) {
@@ -835,6 +942,76 @@ function bindDividerResize() {
   window.addEventListener("pointercancel", stopDragging);
 }
 
+function bindCanvasPan() {
+  elements.graphViewport.style.touchAction = "none";
+  elements.graphViewport.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) {
+      return;
+    }
+    if (shouldRenderHtmlExperiment()) {
+      return;
+    }
+    if (event.target.closest(".graph-node")) {
+      return;
+    }
+
+    state.draggingCanvas = true;
+    state.panStartX = event.clientX;
+    state.panStartY = event.clientY;
+    state.panStartScrollLeft = elements.graphViewport.scrollLeft;
+    state.panStartScrollTop = elements.graphViewport.scrollTop;
+    elements.graphViewport.classList.add("is-dragging");
+    elements.graphViewport.setPointerCapture(event.pointerId);
+  });
+
+  elements.graphViewport.addEventListener("pointermove", (event) => {
+    if (!state.draggingCanvas) {
+      return;
+    }
+
+    const deltaX = event.clientX - state.panStartX;
+    const deltaY = event.clientY - state.panStartY;
+    elements.graphViewport.scrollLeft = state.panStartScrollLeft - deltaX;
+    elements.graphViewport.scrollTop = state.panStartScrollTop - deltaY;
+  });
+
+  const stopCanvasPan = (event) => {
+    if (!state.draggingCanvas) {
+      return;
+    }
+
+    state.draggingCanvas = false;
+    elements.graphViewport.classList.remove("is-dragging");
+    if (event?.pointerId != null && elements.graphViewport.hasPointerCapture?.(event.pointerId)) {
+      elements.graphViewport.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  elements.graphViewport.addEventListener("pointerup", stopCanvasPan);
+  elements.graphViewport.addEventListener("pointercancel", stopCanvasPan);
+  window.addEventListener("resize", () => {
+    if (state.analysis) {
+      fitGraphToViewport();
+    }
+  });
+}
+
+function centerGraphInViewport(layout = null) {
+  const layoutWidth = layout?.width ?? parseFloat(elements.graphStage.style.width || "0");
+  const layoutHeight = layout?.height ?? parseFloat(elements.graphStage.style.height || "0");
+  if (!layoutWidth || !layoutHeight) {
+    return;
+  }
+
+  const scaledWidth = layoutWidth * state.zoom;
+  const scaledHeight = layoutHeight * state.zoom;
+  const maxLeft = Math.max(0, scaledWidth - elements.graphViewport.clientWidth);
+  const maxTop = Math.max(0, scaledHeight - elements.graphViewport.clientHeight);
+
+  elements.graphViewport.scrollLeft = Math.max(0, Math.min(maxLeft, (scaledWidth - elements.graphViewport.clientWidth) / 2));
+  elements.graphViewport.scrollTop = Math.max(0, Math.min(maxTop, (scaledHeight - elements.graphViewport.clientHeight) / 2));
+}
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -853,11 +1030,12 @@ function truncateText(value, maxLength) {
   return compact.length <= maxLength ? compact : `${compact.slice(0, maxLength - 3)}...`;
 }
 
-function buildLoadingTraceLines({ mode, model, sql }) {
+function buildLoadingTraceLines({ mode, renderMode, model, sql }) {
   const compactSql = String(sql || "").replaceAll(/\s+/g, " ").trim();
   const preview = truncateText(compactSql, 88);
   return [
     `request.mode :: ${String(mode || "auto").toUpperCase()}`,
+    `request.render :: ${String(renderMode || "structured").toUpperCase()}`,
     `request.model :: ${model}`,
     `request.sql_chars :: ${compactSql.length}`,
     `request.preview :: ${preview || "empty sql"}`,

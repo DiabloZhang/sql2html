@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import {
   buildBlockSemanticsPassRequest,
   buildGraphProjectionPassRequest,
+  buildHtmlExperimentPassRequest,
   buildRelationshipPassRequest,
+  extractPlainTextOutput,
   extractStructuredJson,
 } from "./src/lib/sqlSkill.js";
 import { buildNormalizedAnalysis, inferMockAnalysis, markSqlBlocks } from "./src/lib/sqlBlocks.js";
@@ -48,6 +50,7 @@ const server = createServer(async (req, res) => {
       const payload = await readJsonBody(req);
       const sql = String(payload.sql || "");
       const requestedMode = String(payload.mode || "auto");
+      const requestedRenderMode = String(payload.renderMode || "structured");
 
       if (!sql.trim()) {
         return sendJson(res, 400, {
@@ -58,7 +61,12 @@ const server = createServer(async (req, res) => {
 
       const blocks = markSqlBlocks(sql);
       const runtime = decideRuntimeMode(requestedMode);
-      const { analysis, developerTrace } = await analyzeSql({ sql, blocks, runtime });
+      const { analysis, developerTrace, renderModeUsed } = await analyzeSql({
+        sql,
+        blocks,
+        runtime,
+        renderMode: requestedRenderMode,
+      });
 
       return sendJson(res, 200, {
         ok: true,
@@ -68,6 +76,8 @@ const server = createServer(async (req, res) => {
         runtime: {
           modeRequested: requestedMode,
           modeUsed: runtime,
+          renderModeRequested: requestedRenderMode,
+          renderModeUsed,
           model: runtime === "live" ? OPENAI_MODEL : "mock-local",
         },
       });
@@ -94,16 +104,17 @@ server.listen(PORT, HOST, () => {
   console.log(`SQL Skill Map listening on http://${HOST}:${PORT}`);
 });
 
-async function analyzeSql({ sql, blocks, runtime }) {
+async function analyzeSql({ sql, blocks, runtime, renderMode }) {
   if (runtime === "mock") {
     return {
       analysis: inferMockAnalysis(blocks),
       developerTrace: buildMockDeveloperTrace({ sql, blocks }),
+      renderModeUsed: "structured",
     };
   }
 
   try {
-    return await requestOpenAiAnalysis({ sql, blocks });
+    return await requestOpenAiAnalysis({ sql, blocks, renderMode });
   } catch (error) {
     console.error("Live analysis failed, falling back to mock:", error);
     const fallback = inferMockAnalysis(blocks);
@@ -115,11 +126,12 @@ async function analyzeSql({ sql, blocks, runtime }) {
         blocks,
         error,
       }),
+      renderModeUsed: "structured",
     };
   }
 }
 
-async function requestOpenAiAnalysis({ sql, blocks }) {
+async function requestOpenAiAnalysis({ sql, blocks, renderMode }) {
   const relationshipRequest = buildRelationshipPassRequest({
     sql,
     blocks,
@@ -144,17 +156,57 @@ async function requestOpenAiAnalysis({ sql, blocks }) {
   });
   const graphPass = await requestStructuredPass("graph_projection_pass", graphRequest);
 
+  const analysis = buildNormalizedAnalysis({
+    blocks,
+    relationshipPass: relationshipPass.parsed,
+    semanticsPass: semanticsPass.parsed,
+    graphPass: graphPass.parsed,
+  });
+
+  const passes = [relationshipPass.debug, semanticsPass.debug, graphPass.debug];
+  let renderModeUsed = "structured";
+
+  if (renderMode === "llm-html") {
+    try {
+      const htmlRequest = buildHtmlExperimentPassRequest({
+        sql,
+        blocks,
+        relationships: relationshipPass.parsed,
+        semantics: semanticsPass.parsed,
+        graph: graphPass.parsed,
+        model: OPENAI_MODEL,
+      });
+      const htmlPass = await requestTextPass("html_experiment_pass", htmlRequest);
+      analysis.html_experiment = {
+        html_fragment: htmlPass.text,
+      };
+      passes.push(htmlPass.debug);
+      renderModeUsed = "llm-html";
+    } catch (error) {
+      analysis.warnings.unshift(`LLM HTML 实验渲染失败，已回退结构化画布：${error.message}`);
+      passes.push({
+        pass: "html_experiment_pass_failed",
+        request: error?.debug?.request || {
+          note: "The HTML experiment request failed before a usable fragment was produced.",
+        },
+        response: {
+          status: error?.debug?.status || 0,
+          ...(error?.debug?.response || {}),
+        },
+        parsed: {
+          error: error?.message || "Unknown HTML experiment failure.",
+        },
+      });
+    }
+  }
+
   return {
-    analysis: buildNormalizedAnalysis({
-      blocks,
-      relationshipPass: relationshipPass.parsed,
-      semanticsPass: semanticsPass.parsed,
-      graphPass: graphPass.parsed,
-    }),
+    analysis,
     developerTrace: {
       mode: "live",
-      passes: [relationshipPass.debug, semanticsPass.debug, graphPass.debug],
+      passes,
     },
+    renderModeUsed,
   };
 }
 
@@ -204,6 +256,55 @@ async function requestStructuredPass(passName, body) {
       request: sanitizeDeveloperRequest(body),
       response: sanitizeDeveloperResponse(payload),
       parsed,
+    },
+  };
+}
+
+async function requestTextPass(passName, body) {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${OPENAI_API_KEY}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(payload?.error?.message || "OpenAI request failed");
+    error.statusCode = 502;
+    error.debug = {
+      pass: passName,
+      request: sanitizeDeveloperRequest(body),
+      response: sanitizeDeveloperResponse(payload),
+      status: response.status,
+    };
+    throw error;
+  }
+
+  let text;
+  try {
+    text = extractPlainTextOutput(payload);
+  } catch (error) {
+    error.debug = {
+      pass: passName,
+      request: sanitizeDeveloperRequest(body),
+      response: sanitizeDeveloperResponse(payload),
+      status: response.status,
+    };
+    throw error;
+  }
+
+  return {
+    text,
+    debug: {
+      pass: passName,
+      request: sanitizeDeveloperRequest(body),
+      response: sanitizeDeveloperResponse(payload),
+      parsed: {
+        html_fragment: text,
+      },
     },
   };
 }

@@ -63,7 +63,7 @@ Skill 采用三段：
 
 ### 3. HTML 渲染
 
-前端接收结构化 JSON，渲染：
+默认链路仍是前端接收结构化 JSON，渲染：
 
 - 左侧 SQL 高亮输入框
 - 右侧关系图
@@ -77,6 +77,14 @@ Skill 采用三段：
 - 前端根据 relations + layout hints 做确定性布局
 - 前端支持画布缩放，但不修改真实布局坐标
 - 开发者按钮可查看每一轮发给 LLM 的 request 和返回的 response
+
+同时保留一个实验分支：
+
+- `Render = LLM HTML · Exp`
+- 服务端在三段结构化 pass 之后，额外请求一个 `html_experiment_pass`
+- 这一步只返回可嵌入的 HTML fragment，不替代主分析 JSON
+- 前端把 fragment 放进 sandbox iframe
+- 如果该 pass 失败，自动回退到结构化画布
 
 节点内部改成“目字型”结构：
 

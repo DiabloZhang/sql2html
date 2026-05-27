@@ -24,6 +24,13 @@
                 <option value="mock">Mock</option>
               </select>
             </label>
+            <label class="mode-switch">
+              <span>Render</span>
+              <select id="renderModeSelect">
+                <option value="structured">Structured</option>
+                <option value="llm-html">LLM HTML · Exp</option>
+              </select>
+            </label>
             <div id="capabilityBadge" class="capability-badge">Checking...</div>
           </div>
         </header>
@@ -89,7 +96,13 @@
                       </div>
                       <div class="pixel-keyboard"></div>
                       <div class="pixel-capybara">
-                        <img src="/src/assets/capybara-loading.png" alt="Pixel capybara" class="capybara-image" />
+                        <span class="capy-ear left"></span>
+                        <span class="capy-ear right"></span>
+                        <span class="capy-eye left"></span>
+                        <span class="capy-eye right"></span>
+                        <span class="capy-nose"></span>
+                        <span class="capy-arm left"></span>
+                        <span class="capy-arm right"></span>
                       </div>
                     </div>
                   </div>
@@ -98,6 +111,12 @@
               </div>
             </div>
             <div id="graphSurface" class="graph-surface">
+              <iframe
+                id="graphHtmlFrame"
+                class="graph-html-frame is-hidden"
+                title="LLM HTML experiment canvas"
+                sandbox=""
+              ></iframe>
               <div id="graphStage" class="graph-stage">
                 <svg id="graphEdges" class="graph-edges"></svg>
                 <div id="graphNodes" class="graph-nodes"></div>

@@ -217,6 +217,7 @@ Skill 还需要补充输出：
 
 - edge 层 join 说明
 - union / contains / join 的清晰布局
+- `LLM HTML · Exp` 实验渲染模式，用于直接对比模型生成 HTML 与结构化画布
 
 ## Next Steps
 
